@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>A Casa de Benício - Terror 3D</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', Courier, monospace; user-select: none; -webkit-user-select: none; }
+        #game-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        
+        /* UI Elements */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
+        .hud-text { color: #fff; text-shadow: 2px 2px 0 #000; font-weight: bold; position: absolute; }
+        #lives-display { top: 20px; left: 20px; font-size: 24px; color: #ff3333; }
+        #keys-display { top: 20px; right: 20px; font-size: 24px; color: #ffff33; }
+        #msg-area { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 30px; text-align: center; color: white; display: none; }
+        #noise-indicator { bottom: 10px; left: 50%; transform: translateX(-50%); font-size: 18px; color: #aaa; opacity: 0; transition: opacity 0.5s; }
+
+        /* Controls */
+        #controls { position: absolute; bottom: 20px; left: 20px; width: 180px; height: 180px; pointer-events: auto; }
+        .d-btn { width: 50px; height: 50px; background: rgba(255, 255, 255, 0.2); border: 2px solid rgba(255, 255, 255, 0.5); position: absolute; border-radius: 50%; touch-action: none; display: flex; justify-content: center; align-items: center; font-size: 24px; color: white; }
+        .d-btn:active { background: rgba(255, 255, 255, 0.5); }
+        #btn-up { top: 0; left: 65px; }
+        #btn-down { bottom: 0; left: 65px; }
+        #btn-left { top: 65px; left: 0; }
+        #btn-right { top: 65px; right: 0; }
+
+        #look-zone { position: absolute; bottom: 20px; right: 20px; width: 40vw; height: 50vh; background: rgba(255,0,0,0.05); border: 1px dashed rgba(255,255,255,0.2); pointer-events: auto; border-radius: 20px; }
+        #look-hint { position: absolute; bottom: 50%; right: 50%; transform: translate(50%, 50%); color: rgba(255,255,255,0.3); pointer-events: none; }
+
+        /* Screens */
+        #start-screen, #game-over-screen, #win-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 10; pointer-events: auto; }
+        h1 { color: #cc0000; font-size: 40px; text-transform: uppercase; margin-bottom: 10px; text-align: center; }
+        p { color: #ccc; max-width: 600px; text-align: center; margin: 10px 20px; font-size: 18px; }
+        button { background: #cc0000; color: #fff; border: none; padding: 15px 40px; font-size: 20px; cursor: pointer; margin-top: 20px; font-family: inherit; text-transform: uppercase; letter-spacing: 2px; }
+        button:hover { background: #ff0000; }
+
+        #red-overlay { position: absolute; top:0; left:0; width:100%; height:100%; background: red; opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 5; mix-blend-mode: overlay; }
+        #scanlines { background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2)); background-size: 100% 4px; position: absolute; top:0; left:0; width:100%; height:100%; pointer-events: none; opacity: 0.6; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="game-container"></div>
+    <div id="scanlines"></div>
+    <div id="red-overlay"></div>
+
+    <div id="ui-layer">
+        <div id="lives-display">VIDAS: 3</div>
+        <div id="keys-display">CHAVES: 0/3</div>
+        <div id="msg-area"></div>
+        <div id="noise-indicator">CRACK! (O chão rangeu...)</div>
+        
+        <div id="controls">
+            <div id="btn-up" class="d-btn">▲</div>
+            <div id="btn-down" class="d-btn">▼</div>
+            <div id="btn-left" class="d-btn">◀</div>
+            <div id="btn-right" class="d-btn">▶</div>
+        </div>
+        <div id="look-zone">
+            <div id="look-hint">ARRASTE PARA OLHAR</div>
+        </div>
+    </div>
+
+    <div id="start-screen">
+        <h1>A Casa de Benício</h1>
+        <p>Fuja da casa abandonada. Encontre 3 chaves para abrir a porta principal.</p>
+        <p>Benício, a idosa com o bastão, ouve tudo. Cuidado com o chão velho.</p>
+        <p style="color: yellow; font-size: 14px;">(Recomendado: Tela Cheia / Horizontal)</p>
+        <button id="btn-start">ACORDAR</button>
+    </div>
+
+    <div id="game-over-screen" style="display: none;">
+        <h1>VOCÊ MORREU</h1>
+        <p>Benício te pegou.</p>
+        <button onclick="location.reload()">Tentar Novamente</button>
+    </div>
+
+    <div id="win-screen" style="display: none;">
+        <h1 style="color: #44ff44;">VOCÊ ESCAPOU!</h1>
+        <p>Você destrancou a porta e correu para a floresta.</p>
+        <button onclick="location.reload()">Jogar Novamente</button>
+    </div>
+
+    <script>
+        // --- GAME CONFIG & STATE ---
+        const CONFIG = {
+            speed: 0.15,
+            rotationSpeed: 0.003,
+            enemySpeed: 0.09,
+            chaseSpeed: 0.14,
+            enemyViewDist: 15,
+            enemyFov: Math.PI / 3,
+            floorSize: 20
+        };
+
+        const STATE = {
+            lives: 3,
+            keys: 0,
+            hasRedKey: false,
+            hasBlueKey: false,
+            hasGreenKey: false,
+            isGameOver: false,
+            isPlaying: false,
+            playerPos: new THREE.Vector3(2, 1, 2),
+            enemyState: 'PATROL', // PATROL, CHASE, SEARCH
+            lastSeenPos: new THREE.Vector3(),
+            lostSightTime: 0
+        };
+
+        // --- AUDIO SYSTEM (Synthesized) ---
+        const AudioSys = {
+            ctx: null,
+            init: function() {
+                window.AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.ctx = new AudioContext();
+            },
+            playTone: function(freq, type, duration, vol=0.1) {
+                if(!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            },
+            playCreak: function() {
+                this.playTone(100 + Math.random()*50, 'sawtooth', 0.5, 0.05);
+            },
+            playKeyPickup: function() {
+                this.playTone(800, 'sine', 0.1, 0.1);
+                setTimeout(() => this.playTone(1200, 'sine', 0.2, 0.1), 100);
+            },
+            playScream: function() {
+                this.playTone(300, 'sawtooth', 0.1, 0.2);
+                this.playTone(250, 'square', 0.2, 0.2);
+            },
+            playAmbience: function() {
+                // Simple low rumble loop
+                if(!this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.value = 40;
+                gain.gain.value = 0.02;
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+            }
+        };
+
+        // --- THREE.JS SETUP ---
+        const container = document.getElementById('game-container');
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050505, 0.15); // Dense darkness
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+        const renderer = new THREE.WebGLRenderer({ antialias: false }); // False for retro feel
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        container.appendChild(renderer.domElement);
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x222222); // Very dark
+        scene.add(ambientLight);
+
+        // Flashlight attached to camera
+        const flashLight = new THREE.SpotLight(0xffffff, 1.5, 20, 0.4, 0.5, 1);
+        flashLight.position.set(0, 0, 0);
+        flashLight.target.position.set(0, 0, -1);
+        camera.add(flashLight);
+        camera.add(flashLight.target);
+        scene.add(camera);
+
+        // --- LEVEL GENERATION ---
+        // 1 = Wall, 0 = Empty, 2 = Stairs Up, 3 = Furniture, 9 = Exit Door
+        const mapFloor1 = [
+            [1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,1,0,0,0,0,3,0,0,1],
+            [1,0,0,1,0,3,0,0,0,0,0,1],
+            [1,0,3,1,0,0,1,1,1,0,0,9], // Exit at right
+            [1,0,0,0,0,0,1,3,0,0,0,1],
+            [1,1,0,1,1,0,1,0,0,3,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,1],
+            [1,2,2,1,0,0,1,3,1,0,0,1], // Stairs bottom left
+            [1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+        
+        // Simple 2nd floor logic (visually shifted up)
+        const mapFloor2 = [
+            [1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,3,0,0,0,1,0,0,0,3,0,1],
+            [1,0,0,0,0,1,0,0,1,1,0,1],
+            [1,0,0,1,0,0,0,0,1,0,0,1],
+            [1,0,0,1,3,0,0,0,0,0,0,1],
+            [1,1,0,1,1,1,1,0,1,0,0,1],
+            [1,0,0,0,0,0,0,0,1,3,0,1],
+            [1,2,2,1,0,0,3,0,0,0,0,1], // Stairs match position
+            [1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        const walls = [];
+        const floorHeight = 0;
+        const floor2Height = 3.5;
+        const textureLoader = new THREE.TextureLoader(); // Not using external textures to keep it simple, using colors
+
+        // Materials
+        const matWall = new THREE.MeshLambertMaterial({ color: 0x554433 }); // Brownish
+        const matFloor = new THREE.MeshPhongMaterial({ color: 0x221111 });
+        const matCeil = new THREE.MeshBasicMaterial({ color: 0x111111 });
+        const matFurn = new THREE.MeshLambertMaterial({ color: 0x332211 });
+        const matDoor = new THREE.MeshLambertMaterial({ color: 0x880000 }); // Red door
+
+        function createMap(mapData, yOffset) {
+            mapData.forEach((row, z) => {
+                row.forEach((cell, x) => {
+                    // Floor
+                    const floorGeo = new THREE.BoxGeometry(2, 0.2, 2);
+                    const floorMesh = new THREE.Mesh(floorGeo, matFloor);
+                    floorMesh.position.set(x * 2, yOffset - 0.1, z * 2);
+                    scene.add(floorMesh);
+
+                    // Ceiling
+                    const ceilGeo = new THREE.BoxGeometry(2, 0.2, 2);
+                    const ceilMesh = new THREE.Mesh(ceilGeo, matCeil);
+                    ceilMesh.position.set(x * 2, yOffset + 3.1, z * 2);
+                    scene.add(ceilMesh);
+
+                    if (cell === 1) { // Wall
+                        const geo = new THREE.BoxGeometry(2, 3.2, 2);
+                        const mesh = new THREE.Mesh(geo, matWall);
+                        mesh.position.set(x * 2, yOffset + 1.5, z * 2);
+                        scene.add(mesh);
+                        walls.push(mesh); // For collision
+                    } else if (cell === 3) { // Furniture (simple box)
+                        const h = 0.5 + Math.random();
+                        const geo = new THREE.BoxGeometry(1, h, 1);
+                        const mesh = new THREE.Mesh(geo, matFurn);
+                        mesh.position.set(x * 2, yOffset + h/2, z * 2);
+                        scene.add(mesh);
+                        walls.push(mesh);
+                    } else if (cell === 9 && yOffset === 0) { // Exit Door
+                        const geo = new THREE.BoxGeometry(0.2, 3, 2);
+                        const mesh = new THREE.Mesh(geo, matDoor);
+                        mesh.position.set(x * 2 + 0.9, yOffset + 1.5, z * 2);
+                        mesh.name = "EXIT_DOOR";
+                        scene.add(mesh);
+                        walls.push(mesh);
+                    }
+                });
+            });
+        }
+
+        createMap(mapFloor1, 0);
+        createMap(mapFloor2, floor2Height);
+
+        // Stairs visual (Ramp)
+        const rampGeo = new THREE.BoxGeometry(2, 4, 4);
+        const ramp = new THREE.Mesh(rampGeo, matFloor);
+        ramp.rotation.x = -Math.PI / 4;
+        ramp.position.set(1.5 * 2, floor2Height / 2, 7 * 2); // Roughly aligned with grid '2'
+        scene.add(ramp);
+
+        // --- KEYS ---
+        const keys = [];
+        const keyPositions = [
+            { x: 5, y: 0.5, z: 2, c: 0xffff00 }, // F1
+            { x: 10, y: 0.5, z: 6, c: 0x00ffff }, // F1
+            { x: 8, y: floor2Height + 0.5, z: 2, c: 0xff00ff } // F2
+        ];
+        
+        keyPositions.forEach((pos, i) => {
+            const geo = new THREE.SphereGeometry(0.3, 8, 8);
+            const mat = new THREE.MeshBasicMaterial({ color: pos.c, wireframe: true });
+            const key = new THREE.Mesh(geo, mat);
+            key.position.set(pos.x * 2, pos.y, pos.z * 2);
+            scene.add(key);
+            keys.push(key);
+        });
+
+        // --- ENEMY SETUP (BENÍCIO) ---
+        // Simple capsule representation
+        const enemyGeo = new THREE.CylinderGeometry(0.5, 0.5, 2.8, 8);
+        const enemyMat = new THREE.MeshLambertMaterial({ color: 0x550000 }); // Dark Red
+        const benicio = new THREE.Mesh(enemyGeo, enemyMat);
+        
+        // Add "Head" (Bun)
+        const headGeo = new THREE.SphereGeometry(0.4, 8, 8);
+        const headMesh = new THREE.Mesh(headGeo, new THREE.MeshLambertMaterial({color: 0xaaaaaa}));
+        headMesh.position.y = 1.6;
+        benicio.add(headMesh);
+
+        // Add "Bat"
+        const batGeo = new THREE.BoxGeometry(0.1, 1.5, 0.1);
+        const batMesh = new THREE.Mesh(batGeo, new THREE.MeshLambertMaterial({color: 0x654321}));
+        batMesh.position.set(0.6, 0.5, 0.4);
+        batMesh.rotation.z = -0.5;
+        batMesh.rotation.x = 0.5;
+        benicio.add(batMesh);
+
+        benicio.position.set(10, 1.4, 10);
+        scene.add(benicio);
+
+        // --- INPUT HANDLING ---
+        const input = { up: false, down: false, left: false, right: false, lookX: 0, lookY: 0 };
+        
+        // Touch Buttons
+        const setupBtn = (id, key) => {
+            const el = document.getElementById(id);
+            el.addEventListener('touchstart', (e) => { e.preventDefault(); input[key] = true; });
+            el.addEventListener('touchend', (e) => { e.preventDefault(); input[key] = false; });
+            // Mouse fallback for PC testing
+            el.addEventListener('mousedown', (e) => { input[key] = true; });
+            el.addEventListener('mouseup', (e) => { input[key] = false; });
+        };
+        setupBtn('btn-up', 'up');
+        setupBtn('btn-down', 'down');
+        setupBtn('btn-left', 'left');
+        setupBtn('btn-right', 'right');
+
+        // Look Joystick
+        const lookZone = document.getElementById('look-zone');
+        let touchStart = { x: 0, y: 0 };
+        
+        lookZone.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            touchStart.x = e.touches[0].clientX;
+            touchStart.y = e.touches[0].clientY;
+            document.getElementById('look-hint').style.display = 'none';
+        });
+
+        lookZone.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const dx = e.touches[0].clientX - touchStart.x;
+            const dy = e.touches[0].clientY - touchStart.y;
+            
+            // Sensitivity
+            input.lookX = -dx * 0.005;
+            // input.lookY = -dy * 0.005; // Vertical look (optional, keeping flat for simplicity)
+
+            touchStart.x = e.touches[0].clientX;
+            touchStart.y = e.touches[0].clientY;
+        });
+
+        lookZone.addEventListener('touchend', (e) => {
+            input.lookX = 0;
+            input.lookY = 0;
+        });
+
+        // --- GAME LOGIC ---
+
+        function checkCollision(pos) {
+            // Simple grid collision
+            // Convert world pos to grid pos
+            const gx = Math.round(pos.x / 2);
+            const gz = Math.round(pos.z / 2);
+            
+            // Boundary check
+            if (gx < 0 || gz < 0 || gx > 11 || gz > 8) return true;
+
+            // Determine floor
+            let map = mapFloor1;
+            if (pos.y > 2) map = mapFloor2;
+
+            // Check grid value
+            try {
+                const cell = map[gz][gx];
+                if (cell === 1 || cell === 9 || cell === 3) return true;
+            } catch(e) { return true; }
+
+            return false;
+        }
+
+        function getPlayerGridPos() {
+            return {
+                x: Math.round(camera.position.x / 2),
+                z: Math.round(camera.position.z / 2)
+            };
+        }
+
+        function respawn() {
+            camera.position.set(2, 1, 2);
+            camera.rotation.set(0,0,0);
+            benicio.position.set(16, 1.4, 16);
+            STATE.enemyState = 'PATROL';
+            document.getElementById('red-overlay').style.opacity = 0;
+        }
+
+        function updateEnemy() {
+            const dist = benicio.position.distanceTo(camera.position);
+            
+            // 1. Vision Check
+            const toPlayer = camera.position.clone().sub(benicio.position).normalize();
+            const enemyDir = new THREE.Vector3(0, 0, 1).applyQuaternion(benicio.quaternion);
+            const angle = toPlayer.angleTo(enemyDir);
+            
+            // Simple raycast check later if needed, for now pure distance/angle
+            let canSee = false;
+            if (dist < CONFIG.enemyViewDist && angle < CONFIG.enemyFov) {
+                // Raycast to check walls
+                const raycaster = new THREE.Raycaster(benicio.position, toPlayer, 0, CONFIG.enemyViewDist);
+                const intersects = raycaster.intersectObjects(walls);
+                if (intersects.length === 0 || intersects[0].distance > dist) {
+                    canSee = true;
+                }
+            }
+
+            // 2. State Machine
+            if (canSee) {
+                STATE.enemyState = 'CHASE';
+                STATE.lastSeenPos.copy(camera.position);
+                STATE.lostSightTime = 0;
+            } else if (STATE.enemyState === 'CHASE') {
+                STATE.lostSightTime += 1/60;
+                if (STATE.lostSightTime > 3.0) {
+                    STATE.enemyState = 'PATROL';
+                }
+            }
+
+            // 3. Movement
+            let target = null;
+            let spd = CONFIG.enemySpeed;
+
+            if (STATE.enemyState === 'CHASE') {
+                target = camera.position;
+                spd = CONFIG.chaseSpeed;
+                // Look at player
+                benicio.lookAt(camera.position.x, benicio.position.y, camera.position.z);
+            } else {
+                // PATROL: Random walking
+                if (!STATE.patrolTarget || benicio.position.distanceTo(STATE.patrolTarget) < 1) {
+                     STATE.patrolTarget = new THREE.Vector3(
+                        (1 + Math.random() * 10) * 2,
+                        benicio.position.y,
+                        (1 + Math.random() * 7) * 2
+                    );
+                }
+                target = STATE.patrolTarget;
+                benicio.lookAt(target.x, benicio.position.y, target.z);
+            }
+
+            // Move
+            const dir = new THREE.Vector3().subVectors(target, benicio.position).normalize();
+            const newPos = benicio.position.clone().add(dir.multiplyScalar(spd));
+            
+            // Very stupid collision for enemy (slides along walls)
+            // Just checking if next step is inside a wall, if so, dont move
+            if (!checkCollision(newPos)) {
+                benicio.position.copy(newPos);
+            } else {
+                // Try random direction if stuck in patrol
+                if(STATE.enemyState === 'PATROL') STATE.patrolTarget = null;
+            }
+
+            // Bobbing animation
+            benicio.position.y = (camera.position.y > 2 ? floor2Height + 1.4 : 1.4) + Math.sin(Date.now() * 0.01) * 0.1;
+
+            // Catch Player
+            if (dist < 1.5) {
+                AudioSys.playScream();
+                STATE.lives--;
+                document.getElementById('lives-display').innerText = "VIDAS: " + STATE.lives;
+                
+                if (STATE.lives <= 0) {
+                    STATE.isPlaying = false;
+                    document.getElementById('game-over-screen').style.display = 'flex';
+                    document.getElementById('ui-layer').style.display = 'none';
+                } else {
+                    respawn();
+                    showMessage("VOCÊ FOI PEGO!");
+                }
+            }
+        }
+
+        function showMessage(msg) {
+            const el = document.getElementById('msg-area');
+            el.innerText = msg;
+            el.style.display = 'block';
+            setTimeout(() => el.style.display = 'none', 2000);
+        }
+
+        // Noise Trap Logic
+        setInterval(() => {
+            if (!STATE.isPlaying) return;
+            // 5% chance every second to creak floor
+            if (Math.random() < 0.1) {
+                AudioSys.playCreak();
+                const noise = document.getElementById('noise-indicator');
+                noise.style.opacity = 1;
+                setTimeout(() => noise.style.opacity = 0, 1000);
+                
+                // Attract Killer
+                if (STATE.enemyState === 'PATROL') {
+                    STATE.patrolTarget = camera.position.clone();
+                }
+            }
+        }, 1000);
+
+        function update() {
+            if (!STATE.isPlaying) return;
+
+            // Player Movement
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+            
+            // Flatten vectors (no flying)
+            forward.y = 0; forward.normalize();
+            right.y = 0; right.normalize();
+
+            const nextPos = camera.position.clone();
+
+            if (input.up) nextPos.add(forward.multiplyScalar(CONFIG.speed));
+            if (input.down) nextPos.add(forward.multiplyScalar(-CONFIG.speed));
+            if (input.left) nextPos.add(right.multiplyScalar(-CONFIG.speed));
+            if (input.right) nextPos.add(right.multiplyScalar(CONFIG.speed));
+
+            // Stairs Logic (Simple Box Check)
+            // Stairs are at Grid x:1.5, z:7 (approx x:3, z:14 in world units)
+            const dStairs = Math.abs(nextPos.x - 3) + Math.abs(nextPos.z - 14);
+            let onStairs = dStairs < 2.5;
+
+            if (onStairs) {
+                // Interpolate height based on Z
+                // z: 12 (floor 1) -> z: 16 (floor 2)
+                const factor = (nextPos.z - 12) / 4; 
+                nextPos.y = 1 + (Math.max(0, Math.min(1, factor)) * floor2Height);
+            } else {
+                // Gravity snap
+                if (nextPos.y > 2 && nextPos.y < floor2Height) {
+                   // fell off stairs
+                   nextPos.y = 1; 
+                } else if (nextPos.y >= floor2Height) {
+                    nextPos.y = 1 + floor2Height;
+                } else {
+                    nextPos.y = 1;
+                }
+            }
+
+            // Collision Check
+            if (!checkCollision(nextPos)) {
+                camera.position.copy(nextPos);
+            }
+
+            // Camera Rotation (Touch)
+            camera.rotation.y += input.lookX;
+
+            // Item Pickup
+            keys.forEach((key, index) => {
+                if (key.visible && camera.position.distanceTo(key.position) < 1.5) {
+                    key.visible = false;
+                    STATE.keys++;
+                    AudioSys.playKeyPickup();
+                    document.getElementById('keys-display').innerText = `CHAVES: ${STATE.keys}/3`;
+                    showMessage("CHAVE ENCONTRADA!");
+                }
+            });
+            
+            // Key Animation
+            keys.forEach(k => k.rotation.y += 0.05);
+
+            // Exit Check
+            // Exit at floor 1, x=grid 11 (22 world), z=grid 3 (6 world)
+            if (camera.position.distanceTo(new THREE.Vector3(22.9, 1, 6)) < 2) {
+                if (STATE.keys >= 3) {
+                    STATE.isPlaying = false;
+                    document.getElementById('win-screen').style.display = 'flex';
+                    document.getElementById('ui-layer').style.display = 'none';
+                } else {
+                    showMessage("TRANCADO! PRECISA DE 3 CHAVES.");
+                }
+            }
+
+            updateEnemy();
+
+            // Screen effects
+            if (STATE.enemyState === 'CHASE') {
+                document.getElementById('red-overlay').style.opacity = (Math.sin(Date.now() * 0.01) + 1) * 0.2;
+            } else {
+                document.getElementById('red-overlay').style.opacity = 0;
+            }
+
+            renderer.render(scene, camera);
+            requestAnimationFrame(update);
+        }
+
+        // --- INIT ---
+        document.getElementById('btn-start').addEventListener('click', () => {
+            AudioSys.init();
+            AudioSys.playAmbience();
+            document.getElementById('start-screen').style.display = 'none';
+            document.getElementById('ui-layer').style.display = 'block';
+            STATE.isPlaying = true;
+            update();
+        });
+
+        // Resize handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+    </script>
+</body>
+</html>
